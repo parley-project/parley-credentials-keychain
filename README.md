@@ -59,9 +59,19 @@ Or with the system's own tool: `security add-generic-password -s parley -a prod-
 parley-files' `@keystore:` provider looks for its master password at `@keychain:parley/keystore`
 before asking for it, so storing it here unlocks the keystore without a prompt.
 
+## Listing entries
+
+A keychain can't be listed, so Parley keeps an index of the entry names it knows (never their
+secrets), in Java preferences (`/us/bringardner/parley/credentials/keychain/names`): the entries
+stored through Parley ("Save to keychain", `cred set`), and an entry another tool stored once it
+has been read by name. `list()` gives those, so they show in `cred list` and a connection dialog's
+"From store...", the connection's own type first (`parley/sftp/...` for an SFTP one). A name is
+dropped when Parley removes the entry, or when reading it finds it gone.
+
 ## Limits
 
-- Keychains can't be listed: `list()` is empty, so `cred list` shows no keychain entries.
+- An entry another tool stored isn't listed until it has been read by name once.
+
 - Where no keychain can be reached (a server with no desktop session, a container) the provider reports
   itself unavailable with the reason; use `@env:`, `@file:` or `@keystore:` there.
 - java-keyring passes secrets as `String`s, so they can't be zeroed after use.

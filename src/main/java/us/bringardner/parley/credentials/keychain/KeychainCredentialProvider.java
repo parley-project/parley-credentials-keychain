@@ -25,6 +25,9 @@
  */
 package us.bringardner.parley.credentials.keychain;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import us.bringardner.parley.files.credentials.CredentialException;
 import us.bringardner.parley.files.credentials.CredentialProvider;
 import us.bringardner.parley.files.credentials.CredentialRef;
@@ -41,7 +44,11 @@ import us.bringardner.parley.files.credentials.CredentialRequest;
  * <p>
  * Found through {@link java.util.ServiceLoader}: putting this module on the class path is
  * enough. Where no keychain can be reached (a server with no desktop session, say) it reports
- * itself unavailable and the reason. Keychains can't be listed, so {@link #list()} is empty.
+ * itself unavailable and the reason.
+ * <p>
+ * A keychain can't be listed, so {@link #list()} gives the names in a {@link KeychainIndex}:
+ * the ones stored or removed through this provider, and ones another tool stored once they
+ * have been read by name. A name whose entry turns out to be gone is dropped when it is read.
  */
 public class KeychainCredentialProvider implements CredentialProvider {
 
@@ -49,14 +56,26 @@ public class KeychainCredentialProvider implements CredentialProvider {
 	public static final String DEFAULT_SERVICE = "parley";
 
 	private final KeychainStore store;
+	/** The names it can list; null: none */
+	private final KeychainIndex index;
 
+	/** The system keychain, with the user's index of names ({@link KeychainIndex#system()}) */
 	public KeychainCredentialProvider() {
-		this(KeychainStore.system());
+		this(KeychainStore.system(), KeychainIndex.system());
 	}
 
-	/** For tests and other keychains: the store to use. */
+	/** For tests and other keychains: the store to use, with no index ({@link #list()} is empty). */
 	public KeychainCredentialProvider(KeychainStore store) {
+		this(store, null);
+	}
+
+	/**
+	 * The store to use and the index of its names; a null index lists nothing.
+	 * @since 2.0.0
+	 */
+	public KeychainCredentialProvider(KeychainStore store, KeychainIndex index) {
 		this.store = store;
+		this.index = index;
 	}
 
 	@Override
@@ -90,7 +109,13 @@ public class KeychainCredentialProvider implements CredentialProvider {
 			throw new CredentialException(ref, "the keychain entry "+where+" is "+e.getMessage());
 		}
 		if( val == null || val.isEmpty()) {
+			if( index != null ) {
+				index.remove(name(sa));
+			}
 			throw new CredentialException(ref, "not found in the keychain "+where);
+		}
+		if( index != null ) {
+			index.add(name(sa));
 		}
 		return val.toCharArray();
 	}
@@ -111,6 +136,9 @@ public class KeychainCredentialProvider implements CredentialProvider {
 		} catch (KeychainStore.KeychainException e) {
 			throw new CredentialException(ref, "can't write to the keychain: "+e.getMessage());
 		}
+		if( index != null ) {
+			index.add(name(sa));
+		}
 	}
 
 	@Override
@@ -120,7 +148,52 @@ public class KeychainCredentialProvider implements CredentialProvider {
 			store.delete(sa[0], sa[1]);
 		} catch (KeychainStore.KeychainException e) {
 			throw new CredentialException(ref, "can't remove it from the keychain: "+e.getMessage());
+		} finally {
+			// gone, or it couldn't be found: either way not listed any more
+			if( index != null ) {
+				index.remove(name(sa));
+			}
 		}
+	}
+
+	/**
+	 * The keychain entries in the index, as references ({@code @keychain:service/account}),
+	 * sorted; never their values.
+	 */
+	@Override
+	public List<CredentialRef> list() {
+		List<CredentialRef> ret = new ArrayList<>();
+		if( index != null ) {
+			for(String name : index.names()) {
+				ret.add(new CredentialRef(scheme(), name));
+			}
+		}
+		return ret;
+	}
+
+	/**
+	 * Every listed entry (the keychain is one place for every caller), the ones named for the
+	 * request's factory first ({@code parley/<factory id>/...}, such as {@code parley/sftp/tony@host}).
+	 */
+	@Override
+	public List<CredentialRef> list(CredentialRequest request) {
+		List<CredentialRef> all = list();
+		if( request == null || request.factoryId() == null || request.factoryId().isBlank()) {
+			return all;
+		}
+		String mine = DEFAULT_SERVICE+"/"+request.factoryId().trim()+"/";
+		List<CredentialRef> ret = new ArrayList<>();
+		List<CredentialRef> rest = new ArrayList<>();
+		for(CredentialRef r : all) {
+			(r.locator().startsWith(mine) ? ret : rest).add(r);
+		}
+		ret.addAll(rest);
+		return ret;
+	}
+
+	/** The name an entry is listed under: service/account */
+	private static String name(String[] serviceAndAccount) {
+		return serviceAndAccount[0]+"/"+serviceAndAccount[1];
 	}
 
 	/** The service and account a reference names: split at the first '/'. */
