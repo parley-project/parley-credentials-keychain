@@ -28,6 +28,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.prefs.BackingStoreException;
+import java.util.function.Supplier;
 import java.util.prefs.Preferences;
 
 /**
@@ -46,20 +47,46 @@ public class KeychainIndex {
 	/** Where {@link #system()} keeps the names */
 	public static final String NODE = "/us/bringardner/parley/credentials/keychain/names";
 
-	private final Preferences node;
+	private final Supplier<Preferences> source;
+	private Preferences opened;
 
 	/** The names kept in node */
 	public KeychainIndex(Preferences node) {
-		this.node = node;
+		this(() -> node);
 	}
 
-	/** The user's index ({@link #NODE}) */
+	/**
+	 * The names kept in the node the source gives, which is asked for when the index is first used, not when it is made:
+	 * a program that only loads the keychain provider (every provider is made when the credential providers are listed)
+	 * never touches the preferences, so a server user with no home folder gets no warning about them.
+	 */
+	public KeychainIndex(Supplier<Preferences> source) {
+		this.source = source;
+	}
+
+	/** The user's index ({@link #NODE}); the preferences are opened when it is first used */
 	public static KeychainIndex system() {
-		return new KeychainIndex(Preferences.userRoot().node(NODE));
+		return new KeychainIndex(() -> Preferences.userRoot().node(NODE));
+	}
+
+	/** The node, opened on first use; null when it can't be opened (the index is then empty and nothing is listed) */
+	private Preferences node() {
+		if( opened == null ) {
+			try {
+				opened = source.get();
+			} catch (RuntimeException e) {
+				return null;
+			}
+		}
+		return opened;
 	}
 
 	/** Adds a name ({@code service/account}) if it isn't there. */
 	public synchronized void add(String name) {
+		Preferences node = node();
+		if( node == null ) {
+			return;
+		}
 		try {
 			String key = key(name);
 			if( !name.equals(node.get(key, null))) {
@@ -73,6 +100,10 @@ public class KeychainIndex {
 
 	/** Removes a name, if it's there. */
 	public synchronized void remove(String name) {
+		Preferences node = node();
+		if( node == null ) {
+			return;
+		}
 		try {
 			String key = key(name);
 			if( node.get(key, null) != null ) {
@@ -87,6 +118,10 @@ public class KeychainIndex {
 	/** The names, sorted; empty if they can't be read. */
 	public synchronized List<String> names() {
 		List<String> ret = new ArrayList<>();
+		Preferences node = node();
+		if( node == null ) {
+			return ret;
+		}
 		try {
 			for(String key : node.keys()) {
 				String name = node.get(key, null);
